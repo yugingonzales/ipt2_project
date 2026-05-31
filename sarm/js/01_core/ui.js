@@ -4,25 +4,29 @@
    UI — Navigation, Toast, Modal, Render
 ══════════════════════════════════════════ */
 
-/* ── NAV DEFINITIONS ─────────────────── */
 const NAV = [
-  { key: 'dashboard',   label: 'Dashboard',         icon: '⬡', roles: ['Registrar','Dean','Chairman','Faculty'] },
+  { key:'dashboard',     label:'Dashboard',            icon:'⬡', roles:['Registrar','Dean','Chairman','Faculty'] },
   // Registrar
-  { key: 'reg-accounts',  label: 'Account Management', icon: '◈', roles: ['Registrar'] },
-  { key: 'reg-assign',    label: 'Dean & Chair Assign', icon: '◇', roles: ['Registrar'] },
-  { key: 'reg-perf',      label: 'Academic Performance',icon: '◎', roles: ['Registrar'] },
+  { key:'reg-accounts',  label:'Account Management',   icon:'◈', roles:['Registrar'] },
+  { key:'reg-assign',    label:'Dean & Chair Assign',  icon:'◇', roles:['Registrar'] },
+  { key:'reg-perf',      label:'Academic Performance', icon:'◎', roles:['Registrar'] },
+  { key:'reg-analytics', label:'Data Analytics',       icon:'▣', roles:['Registrar'] },
+  { key:'reg-archives',  label:'Graduate Archives',    icon:'◫', roles:['Registrar'] },
   // Dean
-  { key: 'dean-perf',     label: 'Academic Performance',icon: '◎', roles: ['Dean'] },
+  { key:'dean-perf',      label:'Academic Performance',icon:'◎', roles:['Dean'] },
+  { key:'dean-analytics', label:'Data Analytics',      icon:'▣', roles:['Dean'] },
+  { key:'dean-archives',  label:'Graduate Archives',   icon:'◫', roles:['Dean'] },
   // Chairman
-  { key: 'chair-assign',  label: 'Subject Assignment',  icon: '◇', roles: ['Chairman'] },
-  { key: 'chair-failing', label: 'Failing Students',    icon: '⚠', roles: ['Chairman'] },
+  { key:'chair-assign',   label:'Subject Assignment',  icon:'◇', roles:['Chairman'] },
+  { key:'chair-failing',  label:'Failing Students',    icon:'⚠', roles:['Chairman'] },
+  { key:'chair-analytics',label:'Data Analytics',      icon:'▣', roles:['Chairman'] },
+  { key:'chair-archives', label:'Graduate Archives',   icon:'◫', roles:['Chairman'] },
   // Faculty
-  { key: 'fac-encode',    label: 'Encode Grades',       icon: '✍', roles: ['Faculty'] },
+  { key:'fac-encode',    label:'Encode Grades',        icon:'✍', roles:['Faculty'] },
   // Student
-  { key: 'stu-grades',    label: 'My Grades',           icon: '◉', roles: ['Student'] },
+  { key:'stu-grades',    label:'My Grades',            icon:'◉', roles:['Student'] },
 ];
 
-/* ── Page renderer dispatch ──────────── */
 const PAGE_RENDERERS = {};
 
 function registerPage(key, fn) {
@@ -33,41 +37,54 @@ let currentPage = null;
 
 function navigate(key) {
   currentPage = key;
-  // Update nav highlight
   document.querySelectorAll('.nav-item').forEach(el => {
     el.classList.toggle('active', el.dataset.key === key);
   });
-  // Render page
   const fn = PAGE_RENDERERS[key];
   if (fn) fn();
   else set(`<div class="empty"><div class="empty-icon">🚧</div><div class="empty-text">Page not found.</div></div>`);
 }
 
-/* ── Set page HTML ───────────────────── */
 function set(html) {
   document.getElementById('page-content').innerHTML = html;
 }
 
-/* ── Build sidebar nav ───────────────── */
 function buildNav() {
-  const role    = currentUser.role;
-  const navEl   = document.getElementById('sidebar-nav');
-  const items   = NAV.filter(n => n.roles.includes(role));
+  const role  = currentUser.role;
+  const navEl = document.getElementById('sidebar-nav');
+  const items = NAV.filter(n => n.roles.includes(role));
 
-  navEl.innerHTML = items.map(n =>
-    `<button class="nav-item" data-key="${n.key}" onclick="navigate('${n.key}')">
-       <span class="nav-item-icon">${n.icon}</span>${esc(n.label)}
-     </button>`
-  ).join('');
+  // Group analytics/archives under a label
+  const sections = [
+    { label: null,          keys: ['dashboard','fac-encode','stu-grades'] },
+    { label: 'MANAGEMENT',  keys: ['reg-accounts','reg-assign','chair-assign','chair-failing'] },
+    { label: 'PERFORMANCE', keys: ['reg-perf','dean-perf'] },
+    { label: 'ANALYTICS',   keys: ['reg-analytics','dean-analytics','chair-analytics'] },
+    { label: 'ARCHIVES',    keys: ['reg-archives','dean-archives','chair-archives'] },
+  ];
+
+  let html = '';
+  sections.forEach(sec => {
+    const matching = items.filter(n => sec.keys.includes(n.key));
+    if (!matching.length) return;
+    if (sec.label) html += `<div class="nav-section-label">${sec.label}</div>`;
+    matching.forEach(n => {
+      html += `<button class="nav-item" data-key="${n.key}" onclick="navigate('${n.key}')">
+        <span class="nav-item-icon">${n.icon}</span>${esc(n.label)}
+      </button>`;
+    });
+  });
+
+  navEl.innerHTML = html;
 }
 
 /* ── Toast ───────────────────────────── */
-function toast(msg, type = 'info') {
+function toast(msg, type='info') {
   const wrap  = document.getElementById('toast-wrap');
-  const icons = { success: '✔', error: '✖', info: 'ℹ' };
+  const icons = { success:'✔', error:'✖', info:'ℹ' };
   const el    = document.createElement('div');
   el.className = `toast toast-${type}`;
-  el.innerHTML = `<span>${icons[type] || '·'}</span><span>${esc(msg)}</span>`;
+  el.innerHTML = `<span>${icons[type]||'·'}</span><span>${esc(msg)}</span>`;
   wrap.appendChild(el);
   setTimeout(() => el.remove(), 3200);
 }
@@ -78,7 +95,6 @@ function showModal(title, bodyHtml) {
   document.getElementById('modal-body').innerHTML    = bodyHtml;
   document.getElementById('modal-overlay').classList.remove('hidden');
 }
-
 function closeModal() {
   document.getElementById('modal-overlay').classList.add('hidden');
 }

@@ -1,7 +1,7 @@
 'use strict';
 
 /* ══════════════════════════════════════════
-   CHAIRMAN — Subject Assignment & Failing Students
+   CHAIRMAN — Subject Assignment & Failing (API)
 ══════════════════════════════════════════ */
 
 registerPage('chair-assign',  renderChairAssign);
@@ -10,107 +10,129 @@ registerPage('chair-failing', renderChairFailing);
 /* ══════════════════════════════════════════
    SUBJECT ASSIGNMENT
 ══════════════════════════════════════════ */
-function renderChairAssign() {
-  const deptId  = currentUser.deptId;
-  const subjects = DB.subjects.filter(s => s.deptId === deptId);
-  const faculty  = DB.users.filter(u => u.role === 'Faculty' && u.deptId === deptId && u.active);
+async function renderChairAssign() {
+  set(`<div class="empty"><div class="empty-icon">⏳</div><div class="empty-text">Loading…</div></div>`);
+  try {
+    // Load subjects, sections, students, faculty all at once
+    const [subjects, sections, students, users] = await Promise.all([
+      api.getSubjects(),
+      api.getSections(),
+      api.getStudents(),
+      api.getUsers(),
+    ]);
 
-  set(`
-    <div class="page-header">
-      <div class="page-title">Subject Assignment</div>
-      <button class="btn btn-primary" onclick="showCreateSectionModal()">+ Create Section</button>
-    </div>
+    const faculty = users.filter(u =>
+      u.role === 'Faculty' &&
+      u.dept_id === currentUser.dept_id &&
+      u.active
+    );
 
-    ${subjects.length === 0
-      ? `<div class="empty"><div class="empty-icon">📚</div><div class="empty-text">No subjects in your department.<br>Contact the Registrar to add subjects.</div></div>`
-      : `
-        <div class="section-card">
-          <div class="section-card-head"><div class="fw-7">Subjects & Faculty Assignments</div></div>
-          <div class="table-wrap">
-            <table>
+    // Map sections onto subjects
+    const subjectRows = subjects.map(subj => {
+      const subSecs = sections.filter(s => s.subject_id === subj.id);
+      return { ...subj, sections: subSecs };
+    });
+
+    // Store for modal use
+    window._chairSubjects = subjects;
+    window._chairSections = sections;
+    window._chairFaculty  = faculty;
+    window._chairStudents = students;
+    window._chairUsers    = users;
+
+    set(`
+      <div class="page-header">
+        <div class="page-title">Subject Assignment</div>
+        <button class="btn btn-primary" onclick="showCreateSectionModal()">+ Create Section</button>
+      </div>
+
+      <!-- Subjects table -->
+      <div class="section-card mb-20">
+        <div class="section-card-head">
+          <div class="fw-7">Subjects in Your Department</div>
+          <div class="text-xs text-muted">${subjects.length} subject${subjects.length !== 1 ? 's' : ''}</div>
+        </div>
+        ${subjects.length === 0
+          ? `<div class="section-card-body"><div class="empty" style="padding:24px">
+              <div class="empty-icon">📚</div>
+              <div class="empty-text">No subjects found for your department.<br>Contact the Registrar to add subjects.</div>
+             </div></div>`
+          : `<div class="table-wrap"><table>
               <thead><tr>
-                <th>Code</th><th>Subject Name</th><th>Units</th><th>Year</th><th>Sem</th>
-                <th>Assigned Faculty</th><th>Sections</th><th>Actions</th>
+                <th>Code</th><th>Subject Name</th><th>Units</th><th>Year</th><th>Sem</th><th>Sections</th><th>Faculty</th><th></th>
               </tr></thead>
               <tbody>
-                ${subjects.map(subj => {
-                  const secs     = DB.sections.filter(s => s.subjectId === subj.id);
-                  const facIds   = [...new Set(secs.map(s => s.facultyId).filter(Boolean))];
-                  const facNames = facIds.map(id => getUser(id)?.name || '—').join(', ');
+                ${subjectRows.map(subj => {
+                  const facIds   = [...new Set(subj.sections.map(s => s.faculty_id).filter(Boolean))];
+                  const facNames = facIds.map(id => users.find(u => u.id === id)?.name || '—').join(', ');
                   return `<tr>
                     <td><span class="chip">${esc(subj.code)}</span></td>
                     <td class="fw-6">${esc(subj.name)}</td>
                     <td>${subj.units}</td>
                     <td>Year ${subj.year}</td>
                     <td>${esc(subj.sem)} Sem</td>
-                    <td class="text-sm text-muted">${facNames || '<span class="text-muted">Unassigned</span>'}</td>
                     <td>
-                      ${secs.map(sec =>
-                        `<span class="badge badge-blue" style="margin:2px">${esc(sec.sectionName)}</span>`
-                      ).join('') || '<span class="text-muted text-xs">None</span>'}
+                      ${subj.sections.length === 0
+                        ? `<span class="text-muted text-xs">No sections</span>`
+                        : subj.sections.map(s =>
+                            `<span class="badge badge-blue" style="margin:2px">${esc(s.section_name)}</span>`
+                          ).join('')}
                     </td>
+                    <td class="text-sm text-muted">${facNames || '<span class="text-muted text-xs">Unassigned</span>'}</td>
                     <td>
                       <button class="btn btn-sm btn-primary" onclick="showCreateSectionModal(${subj.id})">+ Section</button>
                     </td>
                   </tr>`;
                 }).join('')}
               </tbody>
-            </table>
-          </div>
-        </div>
+            </table></div>`}
+      </div>
 
-        <!-- All sections table -->
-        <div class="section-card">
-          <div class="section-card-head">
-            <div class="fw-7">All Sections</div>
-            <div class="text-xs text-muted">Reassign faculty per section</div>
-          </div>
-          <div class="table-wrap">
-            <table>
+      <!-- All sections table -->
+      <div class="section-card">
+        <div class="section-card-head">
+          <div class="fw-7">All Sections</div>
+          <div class="text-xs text-muted">Manage faculty and student enrollment</div>
+        </div>
+        ${sections.length === 0
+          ? `<div class="section-card-body"><div class="text-muted text-sm">No sections created yet. Click "+ Create Section" above to get started.</div></div>`
+          : `<div class="table-wrap"><table>
               <thead><tr>
-                <th>Subject</th><th>Section</th><th>Faculty</th><th>School Year</th><th>Sem</th><th>Students</th><th>Status</th><th>Actions</th>
+                <th>Subject</th><th>Section</th><th>Faculty</th><th>SY</th><th>Sem</th><th>Status</th><th>Actions</th>
               </tr></thead>
               <tbody>
-                ${DB.sections.filter(s => subjects.map(x=>x.id).includes(s.subjectId)).length === 0
-                  ? `<tr><td colspan="8" class="table-empty">No sections yet.</td></tr>`
-                  : DB.sections.filter(s => subjects.map(x=>x.id).includes(s.subjectId)).map(sec => {
-                      const subj = getSubject(sec.subjectId);
-                      const fac  = getUser(sec.facultyId);
-                      const enr  = enrolledIn(sec.id).length;
-                      return `<tr>
-                        <td><span class="chip">${subj ? esc(subj.code) : '—'}</span></td>
-                        <td class="fw-6">${esc(sec.sectionName)}</td>
-                        <td class="text-sm">${fac ? esc(fac.name) : '<span class="text-muted">Unassigned</span>'}</td>
-                        <td class="text-sm text-muted">${esc(sec.sy)}</td>
-                        <td class="text-sm text-muted">${esc(sec.sem)} Sem</td>
-                        <td class="fw-6" style="color:var(--blue)">${enr}</td>
-                        <td><span class="badge badge-${sec.submitted ? 'success' : 'muted'}">${sec.submitted ? '✔ Submitted' : 'Open'}</span></td>
-                        <td>
-                          <button class="btn btn-sm btn-ghost" onclick="showReassignModal(${sec.id})">✎ Faculty</button>
-                          <button class="btn btn-sm btn-ghost" onclick="showEnrollModal(${sec.id})">👥 Students</button>
-                        </td>
-                      </tr>`;
-                    }).join('')}
+                ${sections.map(sec => `<tr>
+                  <td><span class="chip">${esc(sec.subject_code)}</span> <span class="text-sm">${esc(sec.subject_name)}</span></td>
+                  <td class="fw-6">${esc(sec.section_name)}</td>
+                  <td class="text-sm">${sec.faculty_name || '<span class="text-muted">Unassigned</span>'}</td>
+                  <td class="text-sm text-muted">${esc(sec.sy)}</td>
+                  <td class="text-sm text-muted">${esc(sec.sem)} Sem</td>
+                  <td><span class="badge badge-${sec.submitted ? 'success' : 'muted'}">${sec.submitted ? '✔ Submitted' : 'Open'}</span></td>
+                  <td class="flex gap-8">
+                    <button class="btn btn-sm btn-ghost" onclick="showReassignModal(${sec.id},'${esc(sec.section_name)}',${sec.faculty_id || 'null'})">✎ Faculty</button>
+                    <button class="btn btn-sm btn-ghost" onclick="showEnrollModal(${sec.id},'${esc(sec.section_name)}')">👥 Students</button>
+                  </td>
+                </tr>`).join('')}
               </tbody>
-            </table>
-          </div>
-        </div>
-      `}
-  `);
+            </table></div>`}
+      </div>
+    `);
+  } catch (err) { apiErr(err); }
 }
 
 /* ── Create Section Modal ────────────── */
-function showCreateSectionModal(preselectedSubjId = null) {
-  const deptId   = currentUser.deptId;
-  const subjects = DB.subjects.filter(s => s.deptId === deptId);
-  const faculty  = DB.users.filter(u => u.role === 'Faculty' && u.deptId === deptId && u.active);
+function showCreateSectionModal(preSubjId = null) {
+  const subjects = window._chairSubjects || [];
+  const faculty  = window._chairFaculty  || [];
 
   showModal('Create Section', `
     <div class="field-wrap">
       <label class="field-label">Subject</label>
       <select id="cs-subj" class="field-select">
         <option value="">— Select Subject —</option>
-        ${subjects.map(s => `<option value="${s.id}" ${s.id === preselectedSubjId ? 'selected' : ''}>${esc(s.code)} — ${esc(s.name)}</option>`).join('')}
+        ${subjects.map(s =>
+          `<option value="${s.id}" ${s.id === preSubjId ? 'selected' : ''}>${esc(s.code)} — ${esc(s.name)}</option>`
+        ).join('')}
       </select>
     </div>
     <div class="field-wrap">
@@ -120,7 +142,7 @@ function showCreateSectionModal(preselectedSubjId = null) {
     <div class="grid-2">
       <div class="field-wrap">
         <label class="field-label">School Year</label>
-        <input id="cs-sy" class="field-input" placeholder="e.g. 2024-2025" value="2024-2025" />
+        <input id="cs-sy" class="field-input" value="2024-2025" />
       </div>
       <div class="field-wrap">
         <label class="field-label">Semester</label>
@@ -132,7 +154,7 @@ function showCreateSectionModal(preselectedSubjId = null) {
       </div>
     </div>
     <div class="field-wrap">
-      <label class="field-label">Assign Faculty</label>
+      <label class="field-label">Assign Faculty <span class="text-muted">(optional)</span></label>
       <select id="cs-fac" class="field-select">
         <option value="">— Unassigned —</option>
         ${faculty.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}
@@ -142,162 +164,167 @@ function showCreateSectionModal(preselectedSubjId = null) {
   `);
 }
 
-function doCreateSection() {
+async function doCreateSection() {
   const subjId = parseInt(document.getElementById('cs-subj').value);
   const name   = document.getElementById('cs-name').value.trim();
   const sy     = document.getElementById('cs-sy').value.trim();
   const sem    = document.getElementById('cs-sem').value;
   const facId  = parseInt(document.getElementById('cs-fac').value) || null;
 
-  if (!subjId || !name || !sy) { toast('Please fill in all required fields.', 'error'); return; }
-
-  DB.sections.push({
-    id:          DB.nextId.section++,
-    subjectId:   subjId,
-    facultyId:   facId,
-    sectionName: name,
-    sy,
-    sem,
-    submitted:   false,
-  });
-  save();
-  toast('Section created.', 'success');
-  closeModal();
-  renderChairAssign();
+  if (!subjId || !name || !sy) {
+    toast('Please fill in all required fields.', 'error'); return;
+  }
+  try {
+    await api.createSection({ subject_id: subjId, faculty_id: facId, section_name: name, sy, sem });
+    toast('Section created.', 'success');
+    closeModal();
+    renderChairAssign();
+  } catch (err) { apiErr(err); }
 }
 
 /* ── Reassign Faculty Modal ──────────── */
-function showReassignModal(secId) {
-  const sec     = getSection(secId);
-  const deptId  = currentUser.deptId;
-  const faculty = DB.users.filter(u => u.role === 'Faculty' && u.deptId === deptId && u.active);
-
-  showModal('Reassign Faculty', `
+function showReassignModal(secId, secName, currentFacId) {
+  const faculty = window._chairFaculty || [];
+  showModal(`Reassign Faculty — ${secName}`, `
     <div class="field-wrap">
       <label class="field-label">Faculty</label>
       <select id="ra-fac" class="field-select">
         <option value="">— Unassigned —</option>
-        ${faculty.map(f => `<option value="${f.id}" ${sec.facultyId === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}
+        ${faculty.map(f =>
+          `<option value="${f.id}" ${currentFacId === f.id ? 'selected' : ''}>${esc(f.name)}</option>`
+        ).join('')}
       </select>
     </div>
     <button class="btn btn-primary btn-full" onclick="doReassign(${secId})">Save</button>
   `);
 }
 
-function doReassign(secId) {
-  const sec   = getSection(secId);
+async function doReassign(secId) {
   const facId = parseInt(document.getElementById('ra-fac').value) || null;
-  sec.facultyId = facId;
-  save();
-  toast('Faculty reassigned.', 'success');
-  closeModal();
-  renderChairAssign();
+  try {
+    await api.assignFaculty({ section_id: secId, faculty_id: facId });
+    toast('Faculty reassigned.', 'success');
+    closeModal();
+    renderChairAssign();
+  } catch (err) { apiErr(err); }
 }
 
 /* ── Enroll Students Modal ───────────── */
-function showEnrollModal(secId) {
-  const sec      = getSection(secId);
-  const subj     = getSubject(sec?.subjectId);
-  const enrolled = enrolledIn(secId).map(s => s.id);
-  // Show students in the same department
-  const allStus  = DB.students.filter(s => s.deptId === currentUser.deptId);
+async function showEnrollModal(secId, secName) {
+  showModal(`Students — ${secName}`, `<div class="text-muted text-sm" style="padding:12px">Loading…</div>`);
+  try {
+    const [enrolled, allStudents] = await Promise.all([
+      api.getEnrollments({ section_id: secId }),
+      api.getStudents(),
+    ]);
+    const enrolledIds = enrolled.map(e => e.student_id);
 
-  showModal(`Students — ${sec ? esc(sec.sectionName) : ''}`, `
-    <div class="text-sm text-muted mb-12">${subj ? esc(subj.name) : '—'} · ${sec ? esc(sec.sy) : ''} ${sec ? esc(sec.sem) : ''} Sem</div>
-    ${allStus.length === 0
+    document.getElementById('modal-body').innerHTML = allStudents.length === 0
       ? `<div class="text-muted text-sm">No students in your department.</div>`
       : `<div class="table-wrap"><table>
-          <thead><tr><th>Student ID</th><th>Name</th><th>Year</th><th>Enrolled</th></tr></thead>
+          <thead><tr><th>ID</th><th>Name</th><th>Year</th><th>Enrolled</th></tr></thead>
           <tbody>
-            ${allStus.map(stu => {
-              const isEnrolled = enrolled.includes(stu.id);
-              return `<tr>
-                <td class="mono text-sm">${esc(stu.id)}</td>
-                <td>${esc(stu.name)}</td>
-                <td>Year ${stu.year}</td>
-                <td>
-                  <input type="checkbox" ${isEnrolled ? 'checked' : ''} onchange="toggleEnroll('${stu.id}',${secId},this.checked)" />
-                </td>
-              </tr>`;
-            }).join('')}
+            ${allStudents.map(s => `<tr>
+              <td class="mono text-sm">${esc(s.id)}</td>
+              <td>${esc(s.name)}</td>
+              <td>Year ${s.year_level}</td>
+              <td>
+                <input type="checkbox"
+                  ${enrolledIds.includes(s.id) ? 'checked' : ''}
+                  onchange="toggleEnroll('${s.id}', ${secId}, this.checked)" />
+              </td>
+            </tr>`).join('')}
           </tbody>
-        </table></div>`}
-  `);
+        </table></div>`;
+  } catch (err) { apiErr(err); }
 }
 
-function toggleEnroll(studentId, sectionId, enroll) {
-  if (enroll) {
-    const exists = DB.enrollments.find(e => e.studentId === studentId && e.sectionId === sectionId);
-    if (!exists) {
-      DB.enrollments.push({ id: DB.nextId.enrollment++, studentId, sectionId });
-    }
-  } else {
-    DB.enrollments = DB.enrollments.filter(e => !(e.studentId === studentId && e.sectionId === sectionId));
-    DB.grades      = DB.grades.filter(g => !(g.studentId === studentId && g.sectionId === sectionId));
+async function toggleEnroll(studentId, sectionId, enroll) {
+  try {
+    await api.toggleEnrollment({ student_id: studentId, section_id: sectionId, enroll });
+  } catch (err) {
+    apiErr(err);
   }
-  save();
 }
 
 /* ══════════════════════════════════════════
-   FAILING STUDENTS (Chairman scope)
+   FAILING STUDENTS
 ══════════════════════════════════════════ */
-function renderChairFailing() {
-  const deptId  = currentUser.deptId;
-  const dept    = getDept(deptId);
-  const secIds  = secIdsForDept(deptId).filter(sid => getSection(sid)?.submitted);
-  const failing = getFailingStudents(secIds);
+async function renderChairFailing() {
+  set(`<div class="empty"><div class="empty-icon">⏳</div><div class="empty-text">Loading…</div></div>`);
+  try {
+    // Get all submitted sections first, then their grades
+    const sections = await api.getSections({ submitted: 1 });
 
-  // Group by year
-  const byYear = {};
-  failing.forEach(f => {
-    const yr = f.student.year || 0;
-    if (!byYear[yr]) byYear[yr] = [];
-    byYear[yr].push(f);
-  });
+    if (sections.length === 0) {
+      set(`<div class="page-header"><div class="page-title">Failing Students</div></div>
+           <div class="empty"><div class="empty-icon">✅</div><div class="empty-text">No submitted grades yet in your department.</div></div>`);
+      return;
+    }
 
-  set(`
-    <div class="page-header">
-      <div>
-        <div class="page-title">Failing Students</div>
-        <div class="page-sub">${dept ? esc(dept.name) : '—'} · Based on submitted grades</div>
-      </div>
-    </div>
+    // Fetch grades for each submitted section
+    const gradePromises = sections.map(s => api.getGrades({ section_id: s.id }));
+    const gradeArrays   = await Promise.all(gradePromises);
+    const allGrades     = gradeArrays.flat();
 
-    ${failing.length === 0
-      ? `<div class="empty"><div class="empty-icon">✅</div><div class="empty-text">No failing students in your department.</div></div>`
-      : Object.keys(byYear).sort().map(yr => `
-        <div class="year-block">
-          <div class="year-block-title">Year ${yr} Students</div>
-          <div class="section-card">
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Student ID</th><th>Name</th><th>Failed Subjects</th><th>Details</th></tr></thead>
-                <tbody>
-                  ${byYear[yr].map(f => {
-                    // Get each failing subject name
-                    const failGrades = DB.grades.filter(g =>
-                      g.studentId === f.student.id &&
-                      secIds.includes(g.sectionId) &&
-                      g.grade !== 'INC' &&
-                      g.grade > 3.0
-                    );
-                    const failSubjs = failGrades.map(g => {
-                      const sec  = getSection(g.sectionId);
-                      const subj = getSubject(sec?.subjectId);
-                      return subj ? subj.code : '—';
-                    }).join(', ');
-                    return `<tr class="row-fail">
-                      <td class="mono text-sm">${esc(f.student.id)}</td>
-                      <td><div class="flex gap-8"><div class="avatar avatar-sm">${initials(f.student.name)}</div>${esc(f.student.name)}</div></td>
-                      <td><span class="badge badge-danger">${f.failCount} subject${f.failCount > 1 ? 's' : ''}</span></td>
-                      <td class="text-sm text-muted">${esc(failSubjs)}</td>
-                    </tr>`;
-                  }).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
+    // Find failing
+    const failMap = {};
+    allGrades
+      .filter(g => g.grade !== 'INC' && parseFloat(g.grade) > 3)
+      .forEach(g => {
+        if (!failMap[g.student_id]) {
+          failMap[g.student_id] = {
+            name:     g.student_name,
+            year:     g.year_level,
+            subjects: [],
+          };
+        }
+        failMap[g.student_id].subjects.push(g.subject_code || g.subject_name);
+      });
+
+    const failing = Object.entries(failMap).map(([id, v]) => ({ id, ...v }));
+
+    // Group by year level
+    const byYear = {};
+    failing.forEach(f => {
+      const yr = f.year || '—';
+      if (!byYear[yr]) byYear[yr] = [];
+      byYear[yr].push(f);
+    });
+
+    set(`
+      <div class="page-header">
+        <div>
+          <div class="page-title">Failing Students</div>
+          <div class="page-sub">Based on submitted grades in your department</div>
         </div>
-      `).join('')}
-  `);
+      </div>
+
+      ${failing.length === 0
+        ? `<div class="empty"><div class="empty-icon">✅</div><div class="empty-text">No failing students in your department.</div></div>`
+        : Object.keys(byYear).sort().map(yr => `
+            <div class="year-block">
+              <div class="year-block-title">Year ${yr}</div>
+              <div class="section-card">
+                <div class="table-wrap"><table>
+                  <thead><tr><th>Student ID</th><th>Name</th><th>Failed Subjects</th><th>Subjects</th></tr></thead>
+                  <tbody>
+                    ${byYear[yr].map(f => `<tr class="row-fail">
+                      <td class="mono text-sm">${esc(f.id)}</td>
+                      <td>
+                        <div class="flex gap-8">
+                          <div class="avatar avatar-sm">${initials(f.name)}</div>
+                          ${esc(f.name)}
+                        </div>
+                      </td>
+                      <td><span class="badge badge-danger">${f.subjects.length} subject${f.subjects.length > 1 ? 's' : ''}</span></td>
+                      <td class="text-sm text-muted">${esc(f.subjects.join(', '))}</td>
+                    </tr>`).join('')}
+                  </tbody>
+                </table></div>
+              </div>
+            </div>
+          `).join('')}
+    `);
+  } catch (err) { apiErr(err); }
 }

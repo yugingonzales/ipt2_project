@@ -8,9 +8,7 @@
 </head>
 <body>
 
-<!-- ═══════════════════════════════════════
-     LOGIN SCREEN
-═══════════════════════════════════════ -->
+<!-- ── Login ─────────────────────────── -->
 <div id="login-screen">
   <div class="login-card">
     <div class="login-logo">
@@ -36,18 +34,13 @@
     <div class="login-hint">
       <strong>Demo accounts:</strong><br>
       registrar / reg123 &nbsp;|&nbsp; dean1 / dean123 &nbsp;|&nbsp; chair1 / chair123<br>
-      fac1 / fac123 &nbsp;|&nbsp; Student: ID + birthday (mmddyyyy)
+      fac1 / fac123 &nbsp;|&nbsp; Students: ID + birthday (mmddyyyy)
     </div>
-    <button class="btn btn-ghost btn-sm btn-full mt-8" onclick="resetStore()">↺ Reset Demo Data</button>
   </div>
 </div>
 
-<!-- ═══════════════════════════════════════
-     APP SHELL
-═══════════════════════════════════════ -->
+<!-- ── App Shell ─────────────────────── -->
 <div id="app" class="hidden">
-
-  <!-- Sidebar -->
   <aside id="sidebar">
     <div class="sidebar-brand">
       <span class="sidebar-brand-icon">🎓</span>
@@ -60,18 +53,15 @@
       <button class="btn btn-ghost btn-sm btn-full mt-8" onclick="doLogout()">Sign Out</button>
     </div>
   </aside>
-
-  <!-- Main content -->
   <main id="main">
     <div id="page-content"></div>
   </main>
-
 </div>
 
-<!-- Toast container -->
+<!-- Toast -->
 <div id="toast-wrap"></div>
 
-<!-- Modal container -->
+<!-- Modal -->
 <div id="modal-overlay" class="modal-overlay hidden" onclick="closeModal()">
   <div id="modal-box" class="modal-box" onclick="event.stopPropagation()">
     <div class="modal-head">
@@ -82,15 +72,18 @@
   </div>
 </div>
 
-<!-- JS modules -->
-<script src="js/01_core/store.js"></script>
+<!-- Core -->
+<script src="js/01_core/api.js"></script>
 <script src="js/01_core/helpers.js"></script>
 <script src="js/01_core/ui.js"></script>
+<!-- Modules -->
 <script src="js/02_user_management/auth.js"></script>
 <script src="js/03_grade_management/faculty.js"></script>
 <script src="js/04_chairman/chairman.js"></script>
 <script src="js/05_dean/dean.js"></script>
 <script src="js/06_registrar/registrar.js"></script>
 <script src="js/07_student/student.js"></script>
+<script src="js/08_analytics/analytics.js"></script>
+<script src="js/09_archives/archives.js"></script>
 </body>
 </html>

@@ -1,162 +1,142 @@
 'use strict';
 
 /* ══════════════════════════════════════════
-   FACULTY — Encode & Submit Grades
+   FACULTY — Encode & Submit Grades (API)
 ══════════════════════════════════════════ */
 
 registerPage('fac-encode', renderEncodeGrades);
 
-let activeSection = null; // currently selected section ID
+let _sections   = [];
+let _activeSecId = null;
 
-function renderEncodeGrades() {
-  const mySecs = DB.sections.filter(s => s.facultyId === currentUser.id);
+async function renderEncodeGrades() {
+  set(`<div class="empty"><div class="empty-icon">⏳</div><div class="empty-text">Loading sections…</div></div>`);
+  try {
+    _sections = await api.getSections();
+    _activeSecId = _sections.length === 1 ? _sections[0].id : (_activeSecId || null);
+    _drawEncodeShell();
+    if (_activeSecId) await _drawGradeTable();
+  } catch (err) { apiErr(err); }
+}
 
-  set(`
-    <div class="page-header">
-      <div class="page-title">Encode Grades</div>
-    </div>
-
+function _drawEncodeShell() {
+  const mySecs = _sections;
+  document.getElementById('page-content').innerHTML = `
+    <div class="page-header"><div class="page-title">Encode Grades</div></div>
     ${mySecs.length === 0
       ? `<div class="empty"><div class="empty-icon">📋</div><div class="empty-text">No sections assigned to you.<br>Contact your Chairman.</div></div>`
-      : `
-      <!-- Section selector -->
-      <div class="section-card mb-20">
-        <div class="section-card-head"><div class="fw-7">Select a Section</div></div>
-        <div class="section-card-body">
-          <div class="grid-3">
-            ${mySecs.map(sec => {
-              const subj    = getSubject(sec.subjectId);
-              const enrolled = enrolledIn(sec.id).length;
-              const graded  = DB.grades.filter(g => g.sectionId === sec.id).length;
-              const isActive = activeSection === sec.id;
-              return `
-                <div onclick="selectSection(${sec.id})"
-                  style="cursor:pointer;padding:16px;border-radius:10px;border:2px solid ${isActive ? 'var(--blue)' : 'var(--border)'};background:${isActive ? '#eff6ff' : 'var(--white)'};transition:all .15s">
+      : `<div class="section-card mb-20">
+          <div class="section-card-head"><div class="fw-7">Select a Section</div></div>
+          <div class="section-card-body">
+            <div class="grid-3">
+              ${mySecs.map(sec => {
+                const isActive = _activeSecId === sec.id;
+                return `<div onclick="selectSection(${sec.id})"
+                  style="cursor:pointer;padding:16px;border-radius:10px;
+                         border:2px solid ${isActive ? 'var(--blue)' : 'var(--border)'};
+                         background:${isActive ? '#eff6ff' : 'var(--white)'};transition:all .15s">
                   <div class="flex-between mb-8">
-                    <span class="chip">${subj ? esc(subj.code) : '—'}</span>
+                    <span class="chip">${esc(sec.subject_code)}</span>
                     <span class="badge badge-${sec.submitted ? 'success' : 'warning'}">${sec.submitted ? '✔ Done' : 'Pending'}</span>
                   </div>
-                  <div class="fw-7 text-sm mb-4">${subj ? esc(subj.name) : '—'}</div>
-                  <div class="text-xs text-muted">${esc(sec.sectionName)} · ${esc(sec.sem)} Sem · ${esc(sec.sy)}</div>
-                  <div class="text-xs mt-6" style="color:var(--blue)">${graded}/${enrolled} graded</div>
+                  <div class="fw-7 text-sm mb-4">${esc(sec.subject_name)}</div>
+                  <div class="text-xs text-muted">${esc(sec.section_name)} · ${esc(sec.sem)} Sem · ${esc(sec.sy)}</div>
                 </div>`;
-            }).join('')}
+              }).join('')}
+            </div>
           </div>
         </div>
-      </div>
-
-      <!-- Grade table for selected section -->
-      <div id="grade-table-area"></div>
-      `}
-  `);
-
-  // Auto-select if only one section
-  if (mySecs.length === 1 && activeSection === null) {
-    activeSection = mySecs[0].id;
-  }
-
-  if (activeSection) renderGradeTable();
+        <div id="grade-table-area"></div>`}`;
 }
 
-function selectSection(secId) {
-  activeSection = secId;
-  renderEncodeGrades();
+async function selectSection(secId) {
+  _activeSecId = secId;
+  _drawEncodeShell();
+  await _drawGradeTable();
 }
 
-function renderGradeTable() {
-  const sec  = getSection(activeSection);
+async function _drawGradeTable() {
+  const area = document.getElementById('grade-table-area');
+  if (!area) return;
+  area.innerHTML = `<div class="empty"><div class="empty-icon">⏳</div><div class="empty-text">Loading grades…</div></div>`;
+
+  const sec = _sections.find(s => s.id === _activeSecId);
   if (!sec) return;
-  const subj = getSubject(sec.subjectId);
-  const stus = enrolledIn(activeSection);
 
-  const areaEl = document.getElementById('grade-table-area');
-  if (!areaEl) return;
+  try {
+    const [enrollments, grades] = await Promise.all([
+      api.getEnrollments({ section_id: _activeSecId }),
+      api.getGrades({ section_id: _activeSecId }),
+    ]);
 
-  const VALID_GRADES = ['1.0','1.25','1.5','1.75','2.0','2.25','2.5','2.75','3.0','5.0','INC'];
+    const gradeMap = {};
+    grades.forEach(g => { gradeMap[g.student_id] = g.grade; });
 
-  areaEl.innerHTML = `
-    <div class="section-card">
-      <div class="section-card-head">
-        <div>
-          <div class="fw-7">${subj ? esc(subj.name) : '—'} — ${esc(sec.sectionName)}</div>
-          <div class="text-xs text-muted mt-2">${esc(sec.sem)} Semester · ${esc(sec.sy)}</div>
+    const VALID = ['1.0','1.25','1.5','1.75','2.0','2.25','2.5','2.75','3.0','5.0','INC'];
+
+    area.innerHTML = `
+      <div class="section-card">
+        <div class="section-card-head">
+          <div>
+            <div class="fw-7">${esc(sec.subject_name)} — ${esc(sec.section_name)}</div>
+            <div class="text-xs text-muted mt-2">${esc(sec.sem)} Semester · ${esc(sec.sy)}</div>
+          </div>
+          ${!sec.submitted
+            ? `<button class="btn btn-success btn-sm" onclick="submitSection(${sec.id})">🔒 Submit All Grades</button>`
+            : `<span class="badge badge-success">🔒 Submitted — Read Only</span>`}
         </div>
-        ${!sec.submitted
-          ? `<button class="btn btn-success btn-sm" onclick="submitGrades(${sec.id})">🔒 Submit All Grades</button>`
-          : `<span class="badge badge-success">🔒 Submitted — Read Only</span>`}
-      </div>
-      <div class="section-card-body">
-        ${stus.length === 0
-          ? `<div class="text-muted text-sm">No students enrolled in this section.</div>`
-          : `
-            ${!sec.submitted ? `<div class="alert alert-info mb-16">Select a grade for each student, then click <strong>Submit All Grades</strong>.</div>` : ''}
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Student ID</th><th>Name</th><th>Year</th><th>Grade</th><th>Description</th></tr></thead>
-                <tbody>
-                  ${stus.map(stu => {
-                    const g = gradeFor(stu.id, activeSection);
-                    return `<tr class="${g && !isPassing(g.grade) ? 'row-fail' : ''}">
-                      <td class="mono text-sm text-muted">${esc(stu.id)}</td>
-                      <td><div class="flex gap-8"><div class="avatar avatar-sm">${initials(stu.name)}</div>${esc(stu.name)}</div></td>
-                      <td>Year ${stu.year}</td>
-                      <td>
-                        ${sec.submitted
-                          ? `<span class="${g ? gradeClass(g.grade) : 'text-muted'}">${g ? fmt2(g.grade) : '—'}</span>`
-                          : `<select class="field-select" style="width:90px" id="grade-${stu.id}" onchange="saveGradeDraft('${stu.id}',${activeSection},this.value)">
-                              <option value="">—</option>
-                              ${VALID_GRADES.map(v =>
-                                `<option value="${v}" ${g && String(g.grade) === v ? 'selected' : ''}>${v}</option>`
-                              ).join('')}
-                             </select>`}
-                      </td>
-                      <td class="text-sm text-muted">${g ? gradeDesc(g.grade) : '—'}</td>
-                    </tr>`;
-                  }).join('')}
-                </tbody>
-              </table>
-            </div>`}
-      </div>
-    </div>`;
+        <div class="section-card-body">
+          ${enrollments.length === 0
+            ? `<div class="text-muted text-sm">No students enrolled.</div>`
+            : `${!sec.submitted ? `<div class="alert alert-info mb-16">Select a grade for each student then click <strong>Submit All Grades</strong>.</div>` : ''}
+               <div class="table-wrap"><table>
+                 <thead><tr><th>Student ID</th><th>Name</th><th>Year</th><th>Grade</th><th>Description</th></tr></thead>
+                 <tbody>
+                   ${enrollments.map(e => {
+                     const g     = gradeMap[e.student_id];
+                     const gNum  = g && g !== 'INC' ? parseFloat(g) : null;
+                     const failing = gNum !== null && gNum > 3;
+                     return `<tr class="${failing ? 'row-fail' : ''}">
+                       <td class="mono text-sm text-muted">${esc(e.student_id)}</td>
+                       <td><div class="flex gap-8"><div class="avatar avatar-sm">${initials(e.student_name)}</div>${esc(e.student_name)}</div></td>
+                       <td>Year ${e.year_level}</td>
+                       <td>${sec.submitted
+                         ? `<span class="${g ? gradeClass(g === 'INC' ? 'INC' : parseFloat(g)) : 'text-muted'}">${g || '—'}</span>`
+                         : `<select class="field-select" style="width:90px"
+                               onchange="saveDraftGrade('${e.student_id}',${_activeSecId},this.value)">
+                             <option value="">—</option>
+                             ${VALID.map(v => `<option value="${v}" ${g === v ? 'selected' : ''}>${v}</option>`).join('')}
+                           </select>`}
+                       </td>
+                       <td class="text-sm text-muted">${g ? gradeDesc(g === 'INC' ? 'INC' : parseFloat(g)) : '—'}</td>
+                     </tr>`;
+                   }).join('')}
+                 </tbody>
+               </table></div>`}
+        </div>
+      </div>`;
+  } catch (err) { apiErr(err); }
 }
 
-/* ── Save one grade (draft) ──────────── */
-function saveGradeDraft(studentId, sectionId, value) {
-  if (!value) {
-    // Remove grade if cleared
-    DB.grades = DB.grades.filter(g => !(g.studentId === studentId && g.sectionId === sectionId));
-    save();
-    return;
+/* ── Save one draft grade ────────────── */
+async function saveDraftGrade(studentId, sectionId, value) {
+  try {
+    await api.saveGrade({ student_id: studentId, section_id: sectionId, grade: value });
+  } catch (err) {
+    apiErr(err);
+    // Re-render to restore correct state
+    await _drawGradeTable();
   }
-
-  const grade  = value === 'INC' ? 'INC' : parseFloat(value);
-  const exists = DB.grades.find(g => g.studentId === studentId && g.sectionId === sectionId);
-
-  if (exists) {
-    exists.grade = grade;
-  } else {
-    DB.grades.push({ id: DB.nextId.grade++, studentId, sectionId, grade });
-  }
-  save();
 }
 
-/* ── Submit (lock) all grades in a section ── */
-function submitGrades(sectionId) {
-  const sec  = getSection(sectionId);
-  if (!sec) return;
-  const stus = enrolledIn(sectionId);
-
-  // Check all students have a grade
-  const ungraded = stus.filter(s => !gradeFor(s.id, sectionId));
-  if (ungraded.length > 0) {
-    toast(`${ungraded.length} student(s) still have no grade. Please fill all grades first.`, 'error');
-    return;
-  }
-
-  if (!confirm('Are you sure you want to submit and lock all grades for this section? This cannot be undone.')) return;
-
-  sec.submitted = true;
-  save();
-  toast('Grades submitted and locked successfully.', 'success');
-  renderEncodeGrades();
+/* ── Submit (lock) section ───────────── */
+async function submitSection(sectionId) {
+  if (!confirm('Submit and lock all grades for this section? This cannot be undone.')) return;
+  try {
+    await api.submitGrades({ section_id: sectionId });
+    toast('Grades submitted and locked.', 'success');
+    _sections = await api.getSections();
+    _drawEncodeShell();
+    await _drawGradeTable();
+  } catch (err) { apiErr(err); }
 }

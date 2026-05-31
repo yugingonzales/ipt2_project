@@ -1,12 +1,13 @@
 'use strict';
 
 /* ══════════════════════════════════════════
-   AUTH — Login / Logout / Dashboard
+   AUTH — Login / Logout / Dashboards
+   Uses REST API instead of localStorage
 ══════════════════════════════════════════ */
 
-/* ── Login ───────────────────────────── */
-function doLogin() {
-  const errEl = document.getElementById('login-error');
+async function doLogin() {
+  const errEl    = document.getElementById('login-error');
+  const btn      = document.querySelector('#login-screen .btn-primary');
   errEl.className = 'alert alert-danger hidden';
 
   const username = (document.getElementById('inp-user').value || '').trim();
@@ -18,56 +19,53 @@ function doLogin() {
     return;
   }
 
-  // Check staff accounts (Registrar, Dean, Chairman, Faculty)
-  const user = DB.users.find(u => u.username === username && u.password === password && u.active);
-  if (user) {
+  setLoading(btn, true);
+  try {
+    const user = await api.login(username, password);
     currentUser = user;
     launchApp();
-    return;
+  } catch (err) {
+    errEl.textContent = err.message || 'Invalid username or password.';
+    errEl.classList.remove('hidden');
+  } finally {
+    setLoading(btn, false);
   }
-
-  // Check student accounts (ID + birthday)
-  // Student login: username = student ID, password = birthday mmddyyyy
-  const student = DB.students.find(s => s.id === username && s.birthday === password);
-  if (student) {
-    currentUser = {
-      id:        null,
-      name:      student.name,
-      role:      'Student',
-      studentId: student.id,
-      active:    true,
-    };
-    launchApp();
-    return;
-  }
-
-  errEl.textContent = 'Invalid username or password.';
-  errEl.classList.remove('hidden');
 }
 
-/* ── Launch app after login ──────────── */
+// Allow Enter key on login fields
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('inp-pass')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') doLogin();
+  });
+  document.getElementById('inp-user')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') doLogin();
+  });
+});
+
+// Restore session AFTER all scripts have loaded and registered their pages
+window.addEventListener('load', () => {
+  api.me().then(user => {
+    currentUser = user;
+    launchApp();
+  }).catch(() => { /* not logged in, stay on login screen */ });
+});
+
 function launchApp() {
+  if (!currentUser || !currentUser.role) return;
   document.getElementById('login-screen').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
-
   document.getElementById('sidebar-user-name').textContent = currentUser.name;
   document.getElementById('sidebar-user-role').textContent = currentUser.role;
-
   buildNav();
-
-  // Default page
   const defaults = {
-    Registrar: 'dashboard',
-    Dean:      'dashboard',
-    Chairman:  'dashboard',
-    Faculty:   'dashboard',
-    Student:   'stu-grades',
+    Registrar: 'dashboard', Dean: 'dashboard',
+    Chairman:  'dashboard', Faculty: 'dashboard', Student: 'stu-grades',
   };
   navigate(defaults[currentUser.role] || 'dashboard');
 }
 
-/* ── Logout ──────────────────────────── */
-function doLogout() {
+async function doLogout() {
+  try { await api.logout(); } catch {}
   currentUser = null;
   document.getElementById('app').classList.add('hidden');
   document.getElementById('login-screen').classList.remove('hidden');
@@ -77,183 +75,174 @@ function doLogout() {
 }
 
 /* ══════════════════════════════════════════
-   DASHBOARD (shared by staff roles)
+   DASHBOARDS
 ══════════════════════════════════════════ */
 registerPage('dashboard', renderDashboard);
 
 function renderDashboard() {
+  set(`<div class="empty"><div class="empty-icon" style="font-size:2rem">⏳</div><div class="empty-text">Loading dashboard…</div></div>`);
   const role = currentUser.role;
-
-  if (role === 'Registrar') dashRegistrar();
-  else if (role === 'Dean') dashDean();
-  else if (role === 'Chairman') dashChairman();
-  else if (role === 'Faculty') dashFaculty();
+  if      (role === 'Registrar') dashRegistrar();
+  else if (role === 'Dean')      dashDean();
+  else if (role === 'Chairman')  dashChairman();
+  else if (role === 'Faculty')   dashFaculty();
 }
 
 /* ── Registrar Dashboard ─────────────── */
-function dashRegistrar() {
-  const allSecIds = DB.sections.filter(s => s.submitted).map(s => s.id);
-  const sm        = gradeSummary(allSecIds);
+async function dashRegistrar() {
+  try {
+    const [analytics, users, students] = await Promise.all([
+      api.getAnalytics(),
+      api.getUsers(),
+      api.getStudents(),
+    ]);
 
-  set(`
-    <div class="page-header">
-      <div>
-        <div class="page-title">Registrar Dashboard</div>
-        <div class="page-sub">Institution-wide overview</div>
+    const trend    = analytics.semester_trend;
+    const latest   = trend[trend.length - 1];
+    const dist     = analytics.grade_distribution;
+    const passRate = latest?.pass_rate ?? null;
+
+    set(`
+      <div class="page-header">
+        <div><div class="page-title">Registrar Dashboard</div>
+        <div class="page-sub">Institution-wide overview</div></div>
       </div>
-    </div>
-
-    <div class="grid-4 mb-20">
-      ${statCard('👤', 'Total Users',     DB.users.filter(u => u.active).length,     'var(--blue)',    '#dbeafe')}
-      ${statCard('🎓', 'Total Students',  DB.students.length,                        'var(--teal)',    '#ccfbf1')}
-      ${statCard('✅', 'Grades Submitted',allSecIds.length + ' sections',             'var(--success)', '#dcfce7')}
-      ${statCard('📈', 'Overall Pass Rate',sm.passRate != null ? sm.passRate+'%':'—', 'var(--warning)', '#fef3c7')}
-    </div>
-
-    <div class="grid-2">
-      <div class="card">
-        <div class="card-title">Pass Rate by College</div>
-        ${DB.colleges.map(col => {
-          const sm = gradeSummary(secIdsForCollege(col.id));
-          return barRow(col.name.replace('College of ',''), sm.passRate, sm.passRate != null && sm.passRate >= 75 ? 'var(--success)' : 'var(--warning)');
-        }).join('') || '<div class="text-muted text-sm">No data yet.</div>'}
+      <div class="grid-4 mb-20">
+        ${statCard('👤','Total Staff',    users.length,                                        'var(--blue)',    '#dbeafe')}
+        ${statCard('🎓','Total Students', students.length,                                     'var(--teal)',    '#ccfbf1')}
+        ${statCard('✅','Overall Passed', dist.passed ?? 0,                                    'var(--success)', '#dcfce7')}
+        ${statCard('📈','Latest Pass Rate', passRate !== null ? passRate+'%' : '—',            'var(--warning)', '#fef3c7')}
       </div>
-      <div class="card">
-        <div class="card-title">Accounts by Role</div>
-        ${['Dean','Chairman','Faculty'].map(role => {
-          const count = DB.users.filter(u => u.role === role && u.active).length;
-          return barRow(role, null, 'var(--blue)') + `<!-- ${count} -->`;
-        }).join('')}
-        <table style="margin-top:8px">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Pass Rate by Department</div>
+          ${analytics.dept_comparison.map(d =>
+            barRow(d.dept_name, d.pass_rate, d.pass_rate != null && d.pass_rate >= 75 ? 'var(--success)' : 'var(--warning)')
+          ).join('') || '<div class="text-muted text-sm">No data yet.</div>'}
+        </div>
+        <div class="card">
+          <div class="card-title">Staff by Role</div>
           ${['Dean','Chairman','Faculty'].map(role => {
-            const count = DB.users.filter(u => u.role === role && u.active).length;
-            return `<tr><td class="text-sm">${role}</td><td class="text-sm fw-7" style="text-align:right">${count}</td></tr>`;
+            const count = users.filter(u => u.role === role).length;
+            return `<div class="flex-between mb-8 text-sm">
+              <span>${role}</span><span class="fw-7">${count}</span>
+            </div>`;
           }).join('')}
-        </table>
-      </div>
-    </div>
-  `);
+        </div>
+      </div>`);
+  } catch (err) { apiErr(err); }
 }
 
 /* ── Dean Dashboard ──────────────────── */
-function dashDean() {
-  const col    = getCollege(currentUser.collegeId);
-  const secIds = secIdsForCollege(currentUser.collegeId).filter(sid => getSection(sid)?.submitted);
-  const sm     = gradeSummary(secIds);
+async function dashDean() {
+  try {
+    const analytics = await api.getAnalytics();
+    const trend     = analytics.semester_trend;
+    const latest    = trend[trend.length - 1];
+    const dist      = analytics.grade_distribution;
 
-  set(`
-    <div class="page-header">
-      <div>
-        <div class="page-title">Dean Dashboard</div>
-        <div class="page-sub">${col ? esc(col.name) : '—'}</div>
+    set(`
+      <div class="page-header">
+        <div><div class="page-title">Dean Dashboard</div></div>
       </div>
-    </div>
-
-    <div class="grid-4 mb-20">
-      ${statCard('📊','Total Grades', sm.total,  '#374151', '#f3f4f6')}
-      ${statCard('✅','Passed',       sm.passed, 'var(--success)', '#dcfce7')}
-      ${statCard('❌','Failed',       sm.failed, 'var(--danger)',  '#fee2e2')}
-      ${statCard('📈','Pass Rate', sm.passRate != null ? sm.passRate+'%':'—', 'var(--blue)', '#dbeafe')}
-    </div>
-
-    <div class="card">
-      <div class="card-title">Performance by Department</div>
-      ${DB.departments.filter(d => d.collegeId === currentUser.collegeId).map(dept => {
-        const sm = gradeSummary(secIdsForDept(dept.id));
-        return barRow(dept.name.replace('Department of ',''), sm.passRate, sm.passRate != null && sm.passRate >= 75 ? 'var(--success)' : 'var(--warning)');
-      }).join('') || '<div class="text-muted text-sm">No departments found.</div>'}
-    </div>
-  `);
+      <div class="grid-4 mb-20">
+        ${statCard('📊','Total Grades',    dist.grand_total,                                              '#374151','#f3f4f6')}
+        ${statCard('✅','Passed',           dist.passed ?? 0,                                             'var(--success)','#dcfce7')}
+        ${statCard('❌','Failed',           dist.failed ?? 0,                                             'var(--danger)','#fee2e2')}
+        ${statCard('📈','Latest Pass Rate', latest?.pass_rate != null ? latest.pass_rate+'%' : '—',       'var(--blue)','#dbeafe')}
+      </div>
+      <div class="card">
+        <div class="card-title">Performance by Department</div>
+        ${analytics.dept_comparison.map(d =>
+          barRow(d.dept_name, d.pass_rate, d.pass_rate != null && d.pass_rate >= 75 ? 'var(--success)' : 'var(--warning)')
+        ).join('') || '<div class="text-muted text-sm">No data yet.</div>'}
+      </div>`);
+  } catch (err) { apiErr(err); }
 }
 
 /* ── Chairman Dashboard ──────────────── */
-function dashChairman() {
-  const dept   = getDept(currentUser.deptId);
-  const secIds = secIdsForDept(currentUser.deptId).filter(sid => getSection(sid)?.submitted);
-  const sm     = gradeSummary(secIds);
-  const failing = getFailingStudents(secIds);
+async function dashChairman() {
+  try {
+    const [analytics, sections] = await Promise.all([
+      api.getAnalytics(),
+      api.getSections({ submitted: 1 }),
+    ]);
+    const dist    = analytics.grade_distribution;
+    const deptComp = analytics.dept_comparison[0];
 
-  set(`
-    <div class="page-header">
-      <div>
-        <div class="page-title">Chairman Dashboard</div>
-        <div class="page-sub">${dept ? esc(dept.name) : '—'}</div>
+    // Build failing students list from analytics dept data
+    // We need grades — do a targeted fetch
+    const grades = await api.getGrades({ section_id: sections.filter(s=>s.submitted).map(s=>s.id).join(',') || 0 }).catch(() => []);
+
+    // Find failing students
+    const failMap = {};
+    grades.filter(g => g.grade !== 'INC' && parseFloat(g.grade) > 3).forEach(g => {
+      if (!failMap[g.student_id]) failMap[g.student_id] = { name: g.student_name, count: 0 };
+      failMap[g.student_id].count++;
+    });
+    const failing = Object.entries(failMap).map(([id, v]) => ({ id, ...v }));
+
+    set(`
+      <div class="page-header">
+        <div><div class="page-title">Chairman Dashboard</div></div>
       </div>
-    </div>
-
-    <div class="grid-4 mb-20">
-      ${statCard('📊','Total Grades', sm.total,  '#374151', '#f3f4f6')}
-      ${statCard('✅','Passed',       sm.passed, 'var(--success)', '#dcfce7')}
-      ${statCard('❌','Failed',       sm.failed, 'var(--danger)',  '#fee2e2')}
-      ${statCard('📈','Pass Rate', sm.passRate != null ? sm.passRate+'%':'—', 'var(--blue)', '#dbeafe')}
-    </div>
-
-    ${failing.length > 0 ? `
-    <div class="section-card">
-      <div class="section-card-head">
-        <div class="fw-7">⚠ Failing Students (${failing.length})</div>
+      <div class="grid-4 mb-20">
+        ${statCard('📊','Total Grades', dist.grand_total,                                               '#374151','#f3f4f6')}
+        ${statCard('✅','Passed',        dist.passed ?? 0,                                              'var(--success)','#dcfce7')}
+        ${statCard('❌','Failed',         dist.failed ?? 0,                                             'var(--danger)','#fee2e2')}
+        ${statCard('📈','Pass Rate', deptComp?.pass_rate != null ? deptComp.pass_rate+'%' : '—',        'var(--blue)','#dbeafe')}
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Student ID</th><th>Name</th><th>Year</th><th>Failed Subjects</th></tr></thead>
+      ${failing.length > 0 ? `
+      <div class="section-card">
+        <div class="section-card-head"><div class="fw-7">⚠ Failing Students (${failing.length})</div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Student ID</th><th>Name</th><th>Failed Subjects</th></tr></thead>
           <tbody>
-            ${failing.map(f => `
-              <tr class="row-fail">
-                <td class="mono text-sm">${esc(f.student.id)}</td>
-                <td><div class="flex gap-8"><div class="avatar avatar-sm">${initials(f.student.name)}</div>${esc(f.student.name)}</div></td>
-                <td>Year ${f.student.year}</td>
-                <td><span class="badge badge-danger">${f.failCount} subject${f.failCount > 1 ? 's' : ''}</span></td>
-              </tr>`).join('')}
+            ${failing.map(f => `<tr class="row-fail">
+              <td class="mono text-sm">${esc(f.id)}</td>
+              <td><div class="flex gap-8"><div class="avatar avatar-sm">${initials(f.name)}</div>${esc(f.name)}</div></td>
+              <td><span class="badge badge-danger">${f.count} subject${f.count > 1 ? 's' : ''}</span></td>
+            </tr>`).join('')}
           </tbody>
-        </table>
-      </div>
-    </div>` : `<div class="card"><div class="text-center" style="padding:24px;color:var(--success)">✅ No failing students in your department.</div></div>`}
-  `);
+        </table></div>
+      </div>` : `<div class="card"><div class="text-center" style="padding:24px;color:var(--success)">✅ No failing students in your department.</div></div>`}
+    `);
+  } catch (err) { apiErr(err); }
 }
 
 /* ── Faculty Dashboard ───────────────── */
-function dashFaculty() {
-  const mySecs  = DB.sections.filter(s => s.facultyId === currentUser.id);
-  const pending = mySecs.filter(s => !s.submitted);
+async function dashFaculty() {
+  try {
+    const sections = await api.getSections();
+    const pending  = sections.filter(s => !s.submitted);
 
-  set(`
-    <div class="page-header">
-      <div>
-        <div class="page-title">Faculty Dashboard</div>
-        <div class="page-sub">${esc(currentUser.name)}</div>
+    set(`
+      <div class="page-header">
+        <div><div class="page-title">Faculty Dashboard</div>
+        <div class="page-sub">${esc(currentUser.name)}</div></div>
       </div>
-    </div>
-
-    <div class="grid-3 mb-20">
-      ${statCard('📚','My Sections',  mySecs.length, 'var(--blue)',    '#dbeafe')}
-      ${statCard('✅','Submitted',    mySecs.filter(s => s.submitted).length, 'var(--success)', '#dcfce7')}
-      ${statCard('⏳','Pending',      pending.length, pending.length > 0 ? 'var(--warning)' : 'var(--success)', pending.length > 0 ? '#fef3c7' : '#dcfce7')}
-    </div>
-
-    ${pending.length > 0 ? `
-    <div class="alert alert-warning mb-16">⚠ You have ${pending.length} section(s) with unsubmitted grades. Go to <strong>Encode Grades</strong> to complete them.</div>` : ''}
-
-    <div class="section-card">
-      <div class="section-card-head"><div class="fw-7">My Sections</div></div>
-      <div class="table-wrap">
-        <table>
+      <div class="grid-3 mb-20">
+        ${statCard('📚','My Sections',  sections.length,                           'var(--blue)',    '#dbeafe')}
+        ${statCard('✅','Submitted',     sections.filter(s=>s.submitted).length,    'var(--success)', '#dcfce7')}
+        ${statCard('⏳','Pending',       pending.length,                            pending.length > 0 ? 'var(--warning)' : 'var(--success)', pending.length > 0 ? '#fef3c7' : '#dcfce7')}
+      </div>
+      ${pending.length > 0 ? `<div class="alert alert-warning mb-16">⚠ You have ${pending.length} section(s) with unsubmitted grades.</div>` : ''}
+      <div class="section-card">
+        <div class="section-card-head"><div class="fw-7">My Sections</div></div>
+        <div class="table-wrap"><table>
           <thead><tr><th>Subject</th><th>Section</th><th>School Year</th><th>Sem</th><th>Status</th></tr></thead>
           <tbody>
-            ${mySecs.length === 0
-              ? `<tr><td colspan="5" class="table-empty">No sections assigned yet.</td></tr>`
-              : mySecs.map(sec => {
-                  const subj = getSubject(sec.subjectId);
-                  return `<tr>
-                    <td><span class="chip">${subj ? esc(subj.code) : '—'}</span> ${subj ? esc(subj.name) : '—'}</td>
-                    <td class="fw-6">${esc(sec.sectionName)}</td>
-                    <td class="text-muted text-sm">${esc(sec.sy)}</td>
-                    <td class="text-muted text-sm">${esc(sec.sem)} Sem</td>
-                    <td><span class="badge badge-${sec.submitted ? 'success' : 'warning'}">${sec.submitted ? '✔ Submitted' : 'Pending'}</span></td>
-                  </tr>`;
-                }).join('')}
+            ${sections.length === 0
+              ? `<tr><td colspan="5" class="table-empty">No sections assigned.</td></tr>`
+              : sections.map(s => `<tr>
+                  <td><span class="chip">${esc(s.subject_code)}</span> ${esc(s.subject_name)}</td>
+                  <td class="fw-6">${esc(s.section_name)}</td>
+                  <td class="text-muted text-sm">${esc(s.sy)}</td>
+                  <td class="text-muted text-sm">${esc(s.sem)} Sem</td>
+                  <td><span class="badge badge-${s.submitted ? 'success' : 'warning'}">${s.submitted ? '✔ Submitted' : 'Pending'}</span></td>
+                </tr>`).join('')}
           </tbody>
-        </table>
-      </div>
-    </div>
-  `);
+        </table></div>
+      </div>`);
+  } catch (err) { apiErr(err); }
 }
